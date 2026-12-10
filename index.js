@@ -1,5 +1,5 @@
 import { CLASSIFIER_DEFAULTS, classifySpeakers, completionEndpoint } from './classifier.mjs';
-import { buildSpeech, localSpeaker, normalizeName, parseDialogue } from './protocol.mjs';
+import { buildSpeech, localSpeaker, normalizeName, parseDialogue, previousStory, speakerScene } from './protocol.mjs';
 
 const KEY = 'native-dialogue-voice';
 const PANEL = 'ndv-settings';
@@ -136,6 +136,7 @@ function showClassifier() {
     fields.tokenField.value = config.tokenField;
     fields.maxTokens.value = config.maxTokens;
     fields.timeout.value = config.timeout;
+    fields.contextTurns.value = config.contextTurns;
     fields.key.value = '';
     fields.key.placeholder = storedKey(config.apiUrl) ? '此浏览器已保存密钥' : '需要授权时填写';
     fields.remember.checked = readSecret('localStorage')?.apiUrl === config.apiUrl;
@@ -155,6 +156,7 @@ function readClassifierFields(forTest = false) {
     return {
         enabled, apiUrl, model, temperature: fields.temperature.value === '' ? null : Number(fields.temperature.value),
         tokenField: fields.tokenField.value, maxTokens: Number(fields.maxTokens.value), timeout: Number(fields.timeout.value),
+        contextTurns: Number(fields.contextTurns.value),
     };
 }
 
@@ -177,13 +179,15 @@ function addRoleRow(role = {}) {
     const name = element('input', { className: 'text_pole', placeholder: '角色名', value: role.name ?? '', maxLength: 48 });
     const aliases = element('input', { className: 'text_pole', placeholder: '别名，逗号分隔', value: (role.aliases ?? []).join('，'), maxLength: 200 });
     const voice = element('input', { className: 'text_pole', placeholder: '选择或输入音色', value: role.voice ?? '', maxLength: 180 });
+    const hint = element('input', { className: 'text_pole', placeholder: '角色特征（选填）', value: role.hint ?? '', maxLength: 120 });
     voice.setAttribute('list', 'ndv-voices');
     name.setAttribute('aria-label', '角色名');
     aliases.setAttribute('aria-label', '角色别名');
     voice.setAttribute('aria-label', '参考音色');
+    hint.setAttribute('aria-label', '角色特征');
     const remove = element('button', { className: 'menu_button', textContent: '移除', type: 'button' });
     remove.addEventListener('click', () => row.remove());
-    row.append(name, aliases, voice, remove);
+    row.append(name, aliases, voice, hint, remove);
     wire.roles.append(row);
 }
 
@@ -191,8 +195,8 @@ function readRoleRows() {
     const checked = new Set();
     const result = [];
     for (const row of wire.roles.children) {
-        const [name, aliases, voice] = [...row.querySelectorAll('input')].map(input => input.value.trim());
-        if (!name && !voice && !aliases) continue;
+        const [name, aliases, voice, hint] = [...row.querySelectorAll('input')].map(input => input.value.trim());
+        if (!name && !voice && !aliases && !hint) continue;
         if (!name || !voice) throw new Error('每一行都需要角色名和音色。');
         const split = aliases.split(/[，,、]/).map(value => value.trim()).filter(Boolean);
         const unique = [...new Map(split.map(value => [normalizeName(value), value])).values()]
@@ -202,7 +206,7 @@ function readRoleRows() {
             if (checked.has(key)) throw new Error('角色名或别名重复：' + value);
             checked.add(key);
         }
-        result.push({ name, aliases: unique, voice });
+        result.push({ name, aliases: unique, voice, ...(hint ? { hint } : {}) });
     }
     if (result.length > 40) throw new Error('单张卡片最多绑定 40 位角色。');
     return result;
@@ -222,6 +226,9 @@ function installPanel() {
         '<label>API 密钥 <input class="text_pole" data-field="key" type="password" autocomplete="new-password" spellcheck="false"></label>',
         '<label class="ndv-check"><input data-field="remember" type="checkbox"> 在此浏览器记住密钥</label>',
         '<label>模型名 <input class="text_pole" data-field="model" placeholder="google/gemini-2.5-flash-lite" autocomplete="off" spellcheck="false"></label>',
+        '<label>附带前几条消息给副模型 <select class="text_pole" data-field="contextTurns">',
+        '<option value="0">只看本条回复</option><option value="1">附带前 1 条</option>',
+        '<option value="2">附带前 2 条</option><option value="3">附带前 3 条</option></select></label>',
         '<details class="ndv-advanced"><summary>请求参数</summary>',
         '<label>温度（留空用服务商默认值） <input class="text_pole" data-field="temperature" type="number" min="0" max="2" step="any"></label>',
         '<label>Token 参数名 <select class="text_pole" data-field="tokenField"><option>max_tokens</option><option>max_completion_tokens</option></select></label>',
@@ -367,21 +374,35 @@ function availableSpeaker(line, roles, id, forceManual) {
     return !forceManual ? localSpeaker(line, roles) : null;
 }
 
-async function speakerFor(line, lines, roles, id, forceManual, signal) {
+async function speakerFor(line, lines, roles, id, entry, forceManual, signal) {
     const known = availableSpeaker(line, roles, id, forceManual);
     if (known) return known;
 
     let message = '这句是谁说的？';
     const config = classifierSettings();
     if (!forceManual && config.enabled && config.apiUrl && config.model) {
-        const unresolved = lines.filter(other => !availableSpeaker(other, roles, id, false));
+        const confirmed = lines.flatMap(other => {
+            const role = availableSpeaker(other, roles, id, false);
+            return role ? [{ id: other.id, name: role.name }] : [];
+        });
+        const identified = new Set(confirmed.map(anchor => anchor.id));
+        const unresolved = lines.filter(other => !identified.has(other.id));
         const offset = Math.floor(unresolved.findIndex(other => other.id === line.id) / 12) * 12;
-        const batch = unresolved.slice(offset, offset + 12);
-        const key = JSON.stringify([id, config, roles, batch.map(other => other.id)]);
+        const nearby = unresolved.slice(offset, offset + 12);
+        const scene = speakerScene(entry.raw, lines, nearby, line);
+        const batch = nearby.filter(other => scene.includes('[#' + other.id + '] '));
+        const chat = context();
+        const isCurrentStory = chat.chatId === entry.chatId && chat.chat?.[entry.messageId]?.mes === entry.raw;
+        const cues = {
+            scene,
+            previous: isCurrentStory ? previousStory(chat.chat, entry.messageId, config.contextTurns) : [],
+            confirmed: confirmed.filter(anchor => scene.includes('[#' + anchor.id + '] ')).slice(0, 36),
+        };
+        const key = JSON.stringify([id, config, roles, batch.map(other => other.id), cues]);
         try {
             let result = classifications.get(key);
             if (!result) {
-                const resultMap = await classifySpeakers(config, storedKey(config.apiUrl), batch, roles, signal);
+                const resultMap = await classifySpeakers(config, storedKey(config.apiUrl), batch, roles, signal, cues);
                 result = memo(classifications, key, resultMap, 32);
             }
             const suggestion = roles.find(role => role.name === result.get(line.id));
@@ -430,7 +451,7 @@ async function playLine(button, line, lines, identity, entry, forceManual = fals
     button.classList.add('ndv-busy');
     button.setAttribute('aria-busy', 'true');
     try {
-        const role = await speakerFor(line, lines, roles, identity, forceManual, signal);
+        const role = await speakerFor(line, lines, roles, identity, entry, forceManual, signal);
         if (!role || signal.aborted || job !== currentJob) return;
         const url = endpoint();
         const request = buildSpeech(line, role);
@@ -570,7 +591,7 @@ function renderMessages() {
         const entry = ctx.chat?.[id];
         const body = message.querySelector('.mes_text');
         if (body && typeof entry?.mes === 'string' && !entry.is_user && !entry.is_system) {
-            inject(body, entry.mes, { card, chatId: ctx.chatId, messageId: id });
+            inject(body, entry.mes, { card, chatId: ctx.chatId, messageId: id, raw: entry.mes });
         }
     }
 }

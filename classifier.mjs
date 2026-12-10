@@ -8,6 +8,7 @@ export const CLASSIFIER_DEFAULTS = {
     tokenField: 'max_tokens',
     maxTokens: 400,
     timeout: 18,
+    contextTurns: 0,
 };
 
 export function completionEndpoint(value, securePage = false) {
@@ -28,8 +29,8 @@ export function completionEndpoint(value, securePage = false) {
     return url.href;
 }
 
-export async function classifySpeakers(config, apiKey, lines, roles, signal) {
-    const input = classificationInput(lines, roles);
+export async function classifySpeakers(config, apiKey, lines, roles, signal, cues) {
+    const input = classificationInput(lines, roles, cues);
     const url = new URL(config.apiUrl);
     const headers = { 'Content-Type': 'application/json' };
     if (apiKey) {

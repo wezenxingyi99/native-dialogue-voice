@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { buildSpeech, classificationInput, localSpeaker, parseDialogue, parseSpeakers } from './protocol.mjs';
+import { buildSpeech, classificationInput, localSpeaker, parseDialogue, parseSpeakers,
+    previousStory, speakerScene } from './protocol.mjs';
 import { CLASSIFIER_DEFAULTS, classifySpeakers, completionEndpoint } from './classifier.mjs';
 
 const roles = [
@@ -42,6 +43,40 @@ assert(!assignments.has(44));
 assert.deepEqual([buildSpeech(lines[1], roles[1]).input, buildSpeech(lines[1], roles[1]).voice], ['了解。', 'demo-cn.wav']);
 assert.equal(buildSpeech(lines[2], roles[0]).lang, 'ZH');
 
+const novel = [
+    '艾米说：', '「钥匙还在吗？」',
+    '<think>这段思考不能发出去。</think>',
+    '良子向艾米摊开手，把钥匙放在她掌心。', '',
+    '门外的雨还在下。', '', '「一直在我这里。」',
+    '『这一行是译文。』', '~~~text', '这一行在代码块里。', '~~~',
+].join('\n');
+const novelLines = parseDialogue(novel, ['艾米', '良子']);
+assert.equal(novelLines.length, 2);
+assert.equal(localSpeaker(novelLines[1], roles), null);
+const scene = speakerScene(novel, novelLines, [novelLines[1]]);
+assert(scene.includes('良子向艾米摊开手'));
+assert(scene.includes('[#2] 一直在我这里。'));
+assert(!/这段思考|这一行是译文|这一行在代码块里/u.test(scene));
+const history = [
+    { mes: '应该留在最早一条里。', is_user: true },
+    { mes: '内置系统消息。', is_system: true },
+    { mes: '艾米把钥匙交给了良子。<think>隐藏分析</think>', is_user: false },
+];
+assert.deepEqual(previousStory(history, 3, 0), []);
+const previous = previousStory(history, 3, 2);
+assert.deepEqual(previous, [{ role: 'assistant', excerpt: '艾米把钥匙交给了良子。' }]);
+const novelInput = classificationInput([novelLines[1]], roles, {
+    scene, previous, confirmed: [{ id: 1, name: '艾米' }, { id: 7, name: '未绑定' }],
+});
+assert.deepEqual(novelInput.confirmed, { 1: 'r0' });
+assert.deepEqual(novelInput.previous_turns, previous);
+assert(!Object.hasOwn(novelInput.candidates[0], 'voice'));
+const longScene = ['「远处的第一句。」', '很长的铺垫'.repeat(1100), '这里是中心线索。', '「中间一句。」',
+    '很长的叙述'.repeat(1100), '「最后一句。」'].join('\n');
+const longLines = parseDialogue(longScene);
+const center = speakerScene(longScene, longLines, longLines, longLines[1]);
+assert(center.length <= 6000 && center.includes('这里是中心线索。') && center.includes('[#2] 中间一句。'));
+
 const apiUrl = completionEndpoint('https://provider.example/v1/');
 assert.equal(apiUrl, 'https://provider.example/v1/chat/completions');
 assert.equal(completionEndpoint(apiUrl), apiUrl);
@@ -69,4 +104,4 @@ try {
 } finally {
     globalThis.fetch = originalFetch;
 }
-console.log('Dialogue parsing, TTS routing, and direct classifier API tests passed.');
+console.log('Dialogue parsing, novel context, TTS routing, and direct classifier API tests passed.');
