@@ -48,6 +48,20 @@ assert.equal(whisper.translation, '『小声点。』');
 assert.equal(buildSpeech(whisper, roles[0]).fish_style, 'whisper');
 assert.equal(buildSpeech(whisper, roles[0]).input, '声を落として。');
 assert.equal(parseDialogue('[语气:平静|ZH|unknown]「坐下吧。」')[0].fishStyle, null);
+const [relieved, restrained, unknownDelivery] = parseDialogue([
+    '[语气:温柔|ZH|松口气]「你平安回来就好。」',
+    '[语气:愤怒|压着火] "Close the door."『把门关上。』',
+    '[语气:平静|虚构指令]「坐下吧。」',
+].join('\n'));
+assert.equal(relieved.translation, '');
+assert.equal(buildSpeech(relieved, roles[0]).fish_delivery, '松口气');
+assert.equal(buildSpeech(relieved, roles[0]).fish_style, 'gentle tone');
+assert.equal(buildSpeech(relieved, roles[0]).input, '你平安回来就好。');
+assert.equal(restrained.lang, 'EN');
+assert.equal(restrained.translation, '『把门关上。』');
+assert.equal(buildSpeech(restrained, roles[0]).fish_delivery, '压着火');
+assert(!Object.hasOwn(buildSpeech(whisper, roles[0]), 'fish_delivery'));
+assert(!Object.hasOwn(buildSpeech(unknownDelivery, roles[0]), 'fish_delivery'));
 
 const novel = [
     '艾米说：', '「钥匙还在吗？」',

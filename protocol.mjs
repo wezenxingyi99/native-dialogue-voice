@@ -1,6 +1,8 @@
 export const TONES = ['平静', '温柔', '高兴', '愤怒', '悲伤', '害怕', '厌恶', '低落', '惊讶'];
 const FISH_STYLES = new Set(['gentle tone', 'whisper', 'excited', 'angry', 'sad', 'nervous',
     'disgusted', 'weary', 'surprised', 'hesitant', 'sigh', 'laughing']);
+const FISH_DELIVERIES = new Set(['轻声安抚', '松口气', '压着火', '忍着哭', '贴耳低语',
+    '欲言又止', '带笑说', '慌张快说', '疲惫叹气', '强撑镇定']);
 const FISH_TONES = { 温柔: 'gentle tone', 高兴: 'excited', 愤怒: 'angry', 悲伤: 'sad',
     害怕: 'nervous', 厌恶: 'disgusted', 低落: 'weary', 惊讶: 'surprised' };
 const VECTORS = {
@@ -15,7 +17,7 @@ const VECTORS = {
     惊讶: [0.12, 0, 0, 0, 0, 0, 0.85, 0],
 };
 
-const TONE_TAG = /^\s*[\[【]语气\s*[:：]\s*(?<tone>[^|｜\]】\r\n]{1,12})\s*(?:[|｜]\s*(?<lang>ZH|EN|JA|ES|AR))?\s*(?:[|｜]\s*(?<style>[a-z ]{1,24}))?\s*[\]】]\s*/iu;
+const TONE_TAG = /^\s*[\[【]语气\s*[:：]\s*(?<tone>[^|｜\]】\r\n]{1,12})\s*(?:[|｜]\s*(?<lang>ZH|EN|JA|ES|AR))?\s*(?:[|｜]\s*(?<style>[a-z\p{Script=Han} ]{1,24}))?\s*[\]】]\s*/iu;
 const QUOTE = /^(?<quote>"(?<ascii>[^"\r\n]+)"|“(?<curly>[^”\r\n]+)”|「(?<corner>[^」\r\n]+)」|＂(?<wide>[^＂\r\n]+)＂)\s*(?<translation>『[^』\r\n]+』)?\s*$/u;
 const INLINE_TRANSLATION = /^『[^』\r\n]+』$/u;
 const ATTRIBUTED = /^(?<name>[^：:\r\n]{1,40})\s*[:：]\s*(?<quote>["“「＂].*)$/u;
@@ -101,6 +103,7 @@ export function parseDialogue(raw, knownNames = []) {
             claimedName: named?.groups.name.trim() ?? '',
             tone,
             fishStyle: FISH_STYLES.has(delivery) ? delivery : FISH_TONES[tone] ?? null,
+            fishDelivery: FISH_DELIVERIES.has(delivery) ? delivery : null,
             tag,
             lang: detectLanguage(spoken, matchTag?.groups.lang),
             before: adjacentStoryLine(lines, index, -1).slice(-480),
@@ -210,5 +213,6 @@ export function buildSpeech(line, role) {
         emo_alpha: 0.6,
         use_random: false,
         ...(line.fishStyle ? { fish_style: line.fishStyle } : {}),
+        ...(line.fishDelivery ? { fish_delivery: line.fishDelivery } : {}),
     };
 }
