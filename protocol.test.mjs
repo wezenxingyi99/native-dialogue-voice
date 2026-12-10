@@ -59,6 +59,7 @@ const novel = [
 const novelLines = parseDialogue(novel, ['艾米', '良子']);
 assert.equal(novelLines.length, 2);
 assert.equal(localSpeaker(novelLines[1], roles), null);
+assert.equal(novelLines[1].before, '门外的雨还在下。');
 const scene = speakerScene(novel, novelLines, [novelLines[1]]);
 assert(scene.includes('良子向艾米摊开手'));
 assert(scene.includes('[#2] 一直在我这里。'));
@@ -77,6 +78,15 @@ const novelInput = classificationInput([novelLines[1]], roles, {
 assert.deepEqual(novelInput.confirmed, { 1: 'r0' });
 assert.deepEqual(novelInput.previous_turns, previous);
 assert(!Object.hasOwn(novelInput.candidates[0], 'voice'));
+
+const action = '艾米差点打翻水桶，而站在楼梯口的良子已经笑得扶住了栏杆：';
+const afterAction = [action, '', '\\', '"Careful, captain!"『当心，船长！』'].join('\n');
+const [actionLine] = parseDialogue(afterAction);
+const actionScene = speakerScene(afterAction, [actionLine], [actionLine]);
+const actionInput = classificationInput([actionLine], roles, { scene: actionScene });
+assert.equal(actionInput.targets[0].previous, action);
+assert(!Object.hasOwn(actionInput, 'previous_turns'));
+
 const longScene = ['「远处的第一句。」', '很长的铺垫'.repeat(1100), '这里是中心线索。', '「中间一句。」',
     '很长的叙述'.repeat(1100), '「最后一句。」'].join('\n');
 const longLines = parseDialogue(longScene);
@@ -107,6 +117,22 @@ try {
     assert.equal((await classifySpeakers(config, 'unit-test', [lines[1]], roles)).get(2), '良子');
     await assert.rejects(() => classifySpeakers({ ...config, apiUrl: 'http://provider.example/chat/completions' },
         'unit-test', [lines[1]], roles), /HTTPS/);
+
+    const deepSeek = { ...config, apiUrl: completionEndpoint('https://api.deepseek.com'), model: 'deepseek-flash' };
+    globalThis.fetch = async (url, options) => {
+        assert.equal(url.href, 'https://api.deepseek.com/chat/completions');
+        const request = JSON.parse(options.body);
+        assert.deepEqual(request.thinking, { type: 'disabled' });
+        assert.deepEqual(request.response_format, { type: 'json_object' });
+        assert.equal(request.max_tokens, 180);
+        assert(!Object.hasOwn(request, 'max_completion_tokens'));
+        assert.deepEqual(JSON.parse(request.messages[1].content), actionInput);
+        return Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{"speakers":{"1":"r1"}}' } }] });
+    };
+    assert.equal((await classifySpeakers(deepSeek, 'unit-test', [actionLine], roles, undefined,
+        { scene: actionScene })).get(1), '良子');
+    globalThis.fetch = async () => Response.json({ choices: [{ finish_reason: 'length', message: { content: '' } }] });
+    await assert.rejects(() => classifySpeakers(deepSeek, 'unit-test', [actionLine], roles), /输出上限截断/);
 } finally {
     globalThis.fetch = originalFetch;
 }

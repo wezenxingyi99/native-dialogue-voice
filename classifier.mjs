@@ -32,6 +32,7 @@ export function completionEndpoint(value, securePage = false) {
 export async function classifySpeakers(config, apiKey, lines, roles, signal, cues) {
     const input = classificationInput(lines, roles, cues);
     const url = new URL(config.apiUrl);
+    const isDeepSeek = url.origin === 'https://api.deepseek.com';
     const headers = { 'Content-Type': 'application/json' };
     if (apiKey) {
         const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
@@ -41,12 +42,16 @@ export async function classifySpeakers(config, apiKey, lines, roles, signal, cue
     const body = {
         model: config.model,
         stream: false,
-        [config.tokenField]: config.maxTokens,
+        [isDeepSeek ? 'max_tokens' : config.tokenField]: config.maxTokens,
         messages: [
             { role: 'system', content: SPEAKER_PROMPT },
             { role: 'user', content: JSON.stringify(input) },
         ],
     };
+    if (isDeepSeek) {
+        body.thinking = { type: 'disabled' };
+        body.response_format = { type: 'json_object' };
+    }
     if (config.temperature !== null) body.temperature = config.temperature;
 
     let response;
@@ -73,7 +78,9 @@ export async function classifySpeakers(config, apiKey, lines, roles, signal, cue
         if (response.status === 429) throw new Error('副模型触发限流或额度限制。');
         throw new Error('副模型请求失败（HTTP ' + response.status + '）。');
     }
-    const content = data?.choices?.[0]?.message?.content;
+    const choice = data?.choices?.[0];
+    if (choice?.finish_reason === 'length') throw new Error('副模型回复被输出上限截断，请调高输出 Token 上限后重试。');
+    const content = choice?.message?.content;
     if (typeof content !== 'string' || !content.trim()) throw new Error('副模型没有返回说话人结果。');
     try {
         return parseSpeakers(content, lines, input.candidates);
