@@ -42,6 +42,12 @@ assert.equal(assignments.get(3), null);
 assert(!assignments.has(44));
 assert.deepEqual([buildSpeech(lines[1], roles[1]).input, buildSpeech(lines[1], roles[1]).voice], ['了解。', 'demo-cn.wav']);
 assert.equal(buildSpeech(lines[2], roles[0]).lang, 'ZH');
+const [whisper] = parseDialogue('[语气:温柔|JA|whisper]「声を落として。」『小声点。』');
+assert.equal(whisper.lang, 'JA');
+assert.equal(whisper.translation, '『小声点。』');
+assert.equal(buildSpeech(whisper, roles[0]).fish_style, 'whisper');
+assert.equal(buildSpeech(whisper, roles[0]).input, '声を落として。');
+assert.equal(parseDialogue('[语气:平静|ZH|unknown]「坐下吧。」')[0].fishStyle, null);
 
 const novel = [
     '艾米说：', '「钥匙还在吗？」',
