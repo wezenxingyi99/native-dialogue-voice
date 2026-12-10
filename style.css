@@ -1,0 +1,33 @@
+.ndv-panel { padding: .6rem .7rem; }
+.ndv-panel summary { cursor: pointer; font-weight: 650; padding-block: .35rem; }
+.ndv-controls, .ndv-role-row { display: grid; gap: .4rem; margin-top: .45rem; }
+.ndv-controls label { display: grid; gap: .15rem; }
+.ndv-role-row { grid-template-columns: minmax(5rem, 1fr) minmax(5rem, 1fr); align-items: center; }
+.ndv-role-row input, .ndv-role-row select { min-width: 0; }
+.ndv-actions { display: flex; gap: .3rem; flex-wrap: wrap; }
+.ndv-controls [role="status"] { min-height: 1rem; }
+.ndv-play {
+    display: inline-flex; justify-content: center; align-items: center;
+    min-width: 1.8rem; min-height: 1.5rem; margin-inline: .25rem .1rem;
+    padding: .05rem .25rem; border: 1px solid var(--SmartThemeBorderColor, #777);
+    border-radius: .4rem; vertical-align: baseline; cursor: pointer;
+    color: inherit; background: var(--SmartThemeBlurTintColor, #3338);
+}
+.ndv-play::before { content: "▶"; font-size: .72rem; }
+.ndv-busy::before { content: "…"; }
+.ndv-playing::before { content: "❚❚"; }
+.ndv-play:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.ndv-tag[hidden] { display: none !important; }
+.ndv-extra { display: flex; flex-wrap: wrap; gap: .15rem; }
+.ndv-speaker {
+    width: min(30rem, calc(100% - 2rem)); max-height: 80vh;
+    color: var(--SmartThemeBodyColor, #eee);
+    background: var(--SmartThemeChatTintColor, #212329);
+    border: 1px solid var(--SmartThemeBorderColor, #888); border-radius: .65rem;
+    padding: 1rem;
+}
+.ndv-speaker::backdrop { background: #0009; }
+.ndv-speaker form > * { margin-block: .35rem; }
+@media (pointer: coarse) {
+    .ndv-play { min-width: 2.5rem; min-height: 2.45rem; }
+}
