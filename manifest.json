@@ -1,6 +1,6 @@
 {
   "display_name": "母语对白配音",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "保留双语正文，使用逐句语气和角色音色播放原声。",
   "loading_order": 102,
   "js": "index.js",

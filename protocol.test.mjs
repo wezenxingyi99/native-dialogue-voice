@@ -62,6 +62,18 @@ assert.equal(restrained.translation, '『把门关上。』');
 assert.equal(buildSpeech(restrained, roles[0]).fish_delivery, '压着火');
 assert(!Object.hasOwn(buildSpeech(whisper, roles[0]), 'fish_delivery'));
 assert(!Object.hasOwn(buildSpeech(unknownDelivery, roles[0]), 'fish_delivery'));
+const legacyDubs = [
+    '[语气:平静|EN]"Welcome back."『欢迎回来。』',
+    '@VOICE-JA：おかえり。',
+    '[语气:平静]「今天去散步吧。」',
+    '@VOICE-JA: 今日は散歩に行こう。',
+].join('\n');
+const originals = parseDialogue(legacyDubs);
+assert.deepEqual(originals.map(({ spoken, translation, lang }) => [spoken, translation, lang]), [
+    ['Welcome back.', '『欢迎回来。』', 'EN'],
+    ['今天去散步吧。', '', 'ZH'],
+]);
+assert(!speakerScene(legacyDubs, originals, originals).includes('@VOICE-JA'));
 
 const novel = [
     '艾米说：', '「钥匙还在吗？」',
