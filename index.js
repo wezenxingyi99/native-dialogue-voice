@@ -40,8 +40,8 @@ function roleBook(key = cardKey(context())) {
     return [];
 }
 
-function endpoint() {
-    const configured = settings().endpoint.trim();
+function endpoint(address = settings().endpoint) {
+    const configured = address.trim();
     const host = location.hostname;
     const candidate = configured || (settings().tailnetHost === host && location.protocol === 'https:'
         ? 'https://' + host + ':8443/v1/audio/speech'
@@ -94,12 +94,18 @@ function element(tag, options = {}) {
     return Object.assign(document.createElement(tag), options);
 }
 
-async function fetchVoices() {
-    const url = endpoint();
+async function fetchVoices(address) {
+    const url = endpoint(address);
     url.pathname = url.pathname.replace(/\/v1\/audio\/speech$/, '/api/v1/voices');
     url.search = '';
-    const reply = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(6000) });
-    if (!reply.ok) throw new Error('读取音色列表失败。');
+    let reply;
+    try {
+        reply = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+    } catch (error) {
+        if (error.name === 'TimeoutError') throw new Error('读取音色列表超时，请确认 TTS 服务已就绪。');
+        throw new Error('无法连接音色服务。请确认 TTS 地址可从当前浏览器访问，并检查跨域权限。');
+    }
+    if (!reply.ok) throw new Error('读取音色列表失败（HTTP ' + reply.status + '）。');
     const { data } = await reply.json();
     return data.filter(item => typeof item.id === 'string').map(item => item.id);
 }
@@ -243,7 +249,7 @@ function installPanel() {
     };
     refreshPanel();
     async function loadVoices() {
-        const voices = await fetchVoices();
+        const voices = await fetchVoices(wire.endpoint.value);
         wire.voices.replaceChildren(...voices.map(voice => new Option(voice, voice)));
         panel.querySelectorAll('.ndv-voice-choice').forEach(select => select.remove());
         for (const row of wire.roles.children) attachVoicePicker(row);
