@@ -1,9 +1,10 @@
-import { CONNECT_API_MAP } from '/scripts/slash-commands.js';
-import { buildSpeech, classificationInput, localSpeaker, normalizeName, parseDialogue, parseSpeakers, SPEAKER_PROMPT } from './protocol.mjs';
+import { CLASSIFIER_DEFAULTS, classifySpeakers, completionEndpoint } from './classifier.mjs';
+import { buildSpeech, localSpeaker, normalizeName, parseDialogue } from './protocol.mjs';
 
 const KEY = 'native-dialogue-voice';
 const PANEL = 'ndv-settings';
-const DEFAULTS = { endpoint: '', profileId: '', tailnetHost: '', roleBooks: {} };
+const DEFAULTS = { endpoint: '', tailnetHost: '', roleBooks: {}, classifier: CLASSIFIER_DEFAULTS };
+const SECRET_KEY = KEY + ':classifier-key';
 const audio = new Audio();
 audio.preload = 'none';
 const rendered = new WeakMap();
@@ -15,6 +16,7 @@ let currentAudio = null;
 let currentJob = 0;
 let currentController = null;
 let renderPending = false;
+let tabSecret = null;
 
 function context() {
     return SillyTavern.getContext();
@@ -55,9 +57,32 @@ function endpoint() {
     return url;
 }
 
-function profiles() {
-    return (context().extensionSettings.connectionManager?.profiles ?? [])
-        .filter(profile => CONNECT_API_MAP[profile.api]?.selected === 'openai' && profile.model);
+function classifierSettings() {
+    return { ...CLASSIFIER_DEFAULTS, ...settings().classifier };
+}
+
+function readSecret(storage) {
+    try { return JSON.parse(window[storage].getItem(SECRET_KEY)); } catch { return null; }
+}
+
+function storedKey(apiUrl) {
+    return [tabSecret, readSecret('sessionStorage'), readSecret('localStorage')]
+        .find(item => item?.apiUrl === apiUrl)?.key ?? '';
+}
+
+function writeKey(apiUrl, key, remember) {
+    tabSecret = key ? { apiUrl, key } : null;
+    for (const storage of ['sessionStorage', 'localStorage']) {
+        try {
+            if (tabSecret && (storage === 'localStorage') === remember) {
+                window[storage].setItem(SECRET_KEY, JSON.stringify(tabSecret));
+            } else {
+                window[storage].removeItem(SECRET_KEY);
+            }
+        } catch {
+            // The in-memory key still works if browser storage is unavailable.
+        }
+    }
 }
 
 function notice(message) {
@@ -83,14 +108,57 @@ function refreshPanel() {
     if (!wire) return;
     wire.endpoint.value = settings().endpoint;
     wire.endpoint.placeholder = (() => { try { return endpoint().href; } catch { return ''; } })();
-    wire.profile.replaceChildren(new Option('手动指定说话人', ''));
-    for (const profile of profiles()) wire.profile.add(new Option(profile.name + ' · ' + profile.model, profile.id));
-    wire.profile.value = settings().profileId;
-    if (wire.profile.selectedIndex < 0) wire.profile.value = '';
+    showClassifier();
+    refreshRolePanel();
+}
+
+function refreshRolePanel() {
+    if (!wire) return;
     wire.card.textContent = context().groupId
         ? '当前群聊的角色音色'
         : '当前角色卡的音色 · ' + (context().characters?.[context().characterId]?.name || '默认');
     drawRoles(roleBook());
+}
+
+function showClassifier() {
+    const config = classifierSettings();
+    const fields = wire.classifier;
+    fields.enabled.checked = config.enabled;
+    fields.apiUrl.value = config.apiUrl;
+    fields.model.value = config.model;
+    fields.temperature.value = config.temperature ?? '';
+    fields.tokenField.value = config.tokenField;
+    fields.maxTokens.value = config.maxTokens;
+    fields.timeout.value = config.timeout;
+    fields.key.value = '';
+    fields.key.placeholder = storedKey(config.apiUrl) ? '此浏览器已保存密钥' : '需要授权时填写';
+    fields.remember.checked = readSecret('localStorage')?.apiUrl === config.apiUrl;
+}
+
+function readClassifierFields(forTest = false) {
+    const fields = wire.classifier;
+    const address = fields.apiUrl.value.trim();
+    const apiUrl = address ? completionEndpoint(address, location.protocol === 'https:') : '';
+    const model = fields.model.value.trim();
+    const enabled = fields.enabled.checked;
+    if ((enabled || forTest) && (!apiUrl || !model)) throw new Error('请填写副模型 API 地址和模型名。');
+    if (fields.key.value.trim() && !apiUrl) throw new Error('请先填写副模型 API 地址。');
+    if ([fields.temperature, fields.maxTokens, fields.timeout].some(field => !field.validity.valid)) {
+        throw new Error('请检查副模型的温度、Token 上限和超时秒数。');
+    }
+    return {
+        enabled, apiUrl, model, temperature: fields.temperature.value === '' ? null : Number(fields.temperature.value),
+        tokenField: fields.tokenField.value, maxTokens: Number(fields.maxTokens.value), timeout: Number(fields.timeout.value),
+    };
+}
+
+async function testClassifier() {
+    const config = readClassifierFields(true);
+    const key = wire.classifier.key.value.trim() || storedKey(config.apiUrl);
+    const sample = { id: 1, spoken: '今晚见。', before: '艾米说：', after: '' };
+    const roster = [{ name: '艾米', aliases: [] }, { name: '路易', aliases: [] }];
+    const assigned = await classifySpeakers(config, key, [sample], roster);
+    if (assigned.get(1) !== '艾米') throw new Error('API 已响应，但没正确认出测试说话人。');
 }
 
 function drawRoles(roles) {
@@ -142,19 +210,36 @@ function installPanel() {
         '<summary>母语对白配音</summary>',
         '<div class="ndv-controls">',
         '<label>TTS 地址 <input class="text_pole ndv-endpoint" type="url" spellcheck="false" autocomplete="off"></label>',
-        '<label>识别说话人的副模型 <select class="text_pole ndv-profile"></select></label>',
+        '<fieldset class="ndv-classifier"><legend>副模型 · 识别说话人</legend>',
+        '<label class="ndv-check"><input data-field="enabled" type="checkbox"> 启用副模型</label>',
+        '<label>副模型 API 地址 <input class="text_pole" data-field="apiUrl" type="url" placeholder="https://openrouter.ai/api/v1" autocomplete="off" spellcheck="false"></label>',
+        '<label>API 密钥 <input class="text_pole" data-field="key" type="password" autocomplete="new-password" spellcheck="false"></label>',
+        '<label class="ndv-check"><input data-field="remember" type="checkbox"> 在此浏览器记住密钥</label>',
+        '<label>模型名 <input class="text_pole" data-field="model" placeholder="google/gemini-2.5-flash-lite" autocomplete="off" spellcheck="false"></label>',
+        '<details class="ndv-advanced"><summary>请求参数</summary>',
+        '<label>温度（留空用服务商默认值） <input class="text_pole" data-field="temperature" type="number" min="0" max="2" step="any"></label>',
+        '<label>Token 参数名 <select class="text_pole" data-field="tokenField"><option>max_tokens</option><option>max_completion_tokens</option></select></label>',
+        '<label>输出 Token 上限 <input class="text_pole" data-field="maxTokens" type="number" min="64" max="4096" step="1" required></label>',
+        '<label>超时秒数 <input class="text_pole" data-field="timeout" type="number" min="3" max="120" step="1" required></label></details>',
+        '<div class="ndv-actions"><button class="menu_button" type="button" data-action="save-api">保存副模型设置</button>',
+        '<button class="menu_button" type="button" data-action="test-api">测试副模型</button>',
+        '<button class="menu_button" type="button" data-action="forget-key">清除本机密钥</button></div>',
+        '<small class="ndv-api-status" role="status"></small></fieldset>',
         '<div class="ndv-card"></div><div class="ndv-roles"></div><datalist id="ndv-voices"></datalist>',
         '<div class="ndv-actions">',
         '<button class="menu_button" type="button" data-action="add">添加角色</button>',
         '<button class="menu_button" type="button" data-action="voices">刷新音色</button>',
         '<button class="menu_button" type="button" data-action="save">保存配音设置</button></div>',
-        '<small role="status"></small></div>',
+        '<small class="ndv-voice-status" role="status"></small></div>',
     ].join('');
     mount.append(panel);
     wire = {
-        endpoint: panel.querySelector('.ndv-endpoint'), profile: panel.querySelector('.ndv-profile'),
+        endpoint: panel.querySelector('.ndv-endpoint'),
+        classifier: Object.fromEntries(
+            [...panel.querySelectorAll('[data-field]')].map(field => [field.dataset.field, field])),
+        apiStatus: panel.querySelector('.ndv-api-status'),
         card: panel.querySelector('.ndv-card'), roles: panel.querySelector('.ndv-roles'),
-        voices: panel.querySelector('datalist'), status: panel.querySelector('[role=status]'),
+        voices: panel.querySelector('datalist'), status: panel.querySelector('.ndv-voice-status'),
     };
     refreshPanel();
     async function loadVoices() {
@@ -182,13 +267,39 @@ function installPanel() {
 
     panel.addEventListener('toggle', () => {
         if (!panel.open) return;
-        refreshPanel();
         void loadVoices().catch(error => { wire.status.textContent = error.message; });
     });
     panel.addEventListener('click', async event => {
-        const action = event.target.closest('button')?.dataset.action;
+        const button = event.target.closest('button');
+        const action = button?.dataset.action;
         try {
-            if (action === 'add') {
+            if (action === 'save-api') {
+                const next = readClassifierFields();
+                const key = wire.classifier.key.value.trim() || storedKey(next.apiUrl);
+                settings().classifier = next;
+                delete settings().profileId;
+                writeKey(next.apiUrl, key, wire.classifier.remember.checked);
+                classifications.clear();
+                context().saveSettingsDebounced();
+                showClassifier();
+                wire.apiStatus.textContent = next.enabled ? '已保存，副模型已启用。' : '已保存，副模型未启用。';
+            } else if (action === 'test-api') {
+                button.disabled = true;
+                wire.apiStatus.textContent = '正在发送一条虚构对白测试…';
+                try {
+                    await testClassifier();
+                    wire.apiStatus.textContent = '测试通过，副模型识别为「艾米」。';
+                } finally {
+                    button.disabled = false;
+                }
+            } else if (action === 'forget-key') {
+                writeKey('', '', false);
+                wire.classifier.key.value = '';
+                wire.classifier.key.placeholder = '需要授权时填写';
+                wire.classifier.remember.checked = false;
+                classifications.clear();
+                wire.apiStatus.textContent = '已清除此浏览器保存的密钥。';
+            } else if (action === 'add') {
                 addRoleRow();
                 attachVoicePicker(wire.roles.lastElementChild);
                 wire.roles.lastElementChild.querySelector('input').focus();
@@ -200,7 +311,6 @@ function installPanel() {
                 const oldEndpoint = preferences.endpoint;
                 preferences.endpoint = wire.endpoint.value.trim();
                 try { endpoint(); } catch (error) { preferences.endpoint = oldEndpoint; throw error; }
-                preferences.profileId = wire.profile.value;
                 preferences.roleBooks[cardKey(context())] = roles;
                 classifications.clear();
                 overrides.clear();
@@ -209,7 +319,8 @@ function installPanel() {
                 scheduleRender();
             }
         } catch (error) {
-            notice(error.message);
+            if (['save-api', 'test-api'].includes(action)) wire.apiStatus.textContent = error.message;
+            else notice(error.message);
         }
     });
 }
@@ -255,32 +366,24 @@ async function speakerFor(line, lines, roles, id, forceManual, signal) {
     if (known) return known;
 
     let message = '这句是谁说的？';
-    const profileId = settings().profileId;
-    if (!forceManual && profileId && profiles().some(profile => profile.id === profileId)) {
+    const config = classifierSettings();
+    if (!forceManual && config.enabled && config.apiUrl && config.model) {
         const unresolved = lines.filter(other => !availableSpeaker(other, roles, id, false));
         const offset = Math.floor(unresolved.findIndex(other => other.id === line.id) / 12) * 12;
         const batch = unresolved.slice(offset, offset + 12);
-        const key = JSON.stringify([id, profileId, roles, batch.map(other => other.id)]);
+        const key = JSON.stringify([id, config, roles, batch.map(other => other.id)]);
         try {
             let result = classifications.get(key);
             if (!result) {
-                const input = classificationInput(batch, roles);
-                const resultText = await context().ConnectionManagerRequestService.sendRequest(
-                    profileId,
-                    [{ role: 'system', content: SPEAKER_PROMPT }, { role: 'user', content: JSON.stringify(input) }],
-                    Math.min(400, 70 + batch.length * 20),
-                    { stream: false, includePreset: false, includeInstruct: false, extractData: true,
-                        signal: AbortSignal.any([signal, AbortSignal.timeout(16000)]) },
-                    { temperature: 0, include_reasoning: false },
-                );
-                result = memo(classifications, key, parseSpeakers(resultText.content, batch, input.candidates), 32);
+                const resultMap = await classifySpeakers(config, storedKey(config.apiUrl), batch, roles, signal);
+                result = memo(classifications, key, resultMap, 32);
             }
             const suggestion = roles.find(role => role.name === result.get(line.id));
             if (suggestion) return suggestion;
             message = '副模型没认出说话人，请手动选择。';
-        } catch {
+        } catch (error) {
             if (signal.aborted) return null;
-            message = '副模型不可用，请选音色。可在连接管理器检查 API 密钥和模型。';
+            message = error.message + ' 请选择这句台词的角色。';
         }
     }
     if (signal.aborted) return null;
@@ -486,7 +589,7 @@ function start() {
         currentController?.abort();
         audio.pause();
         document.querySelector('.ndv-speaker[open]')?.close();
-        refreshPanel();
+        refreshRolePanel();
         scheduleRender();
     });
     // Some custom cards replace their chat nodes after the initial render.

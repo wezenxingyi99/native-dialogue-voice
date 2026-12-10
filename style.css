@@ -2,6 +2,10 @@
 .ndv-panel summary { cursor: pointer; font-weight: 650; padding-block: .35rem; }
 .ndv-controls, .ndv-role-row { display: grid; gap: .4rem; margin-top: .45rem; }
 .ndv-controls label { display: grid; gap: .15rem; }
+.ndv-classifier { min-width: 0; padding: .55rem .7rem; border: 1px solid var(--SmartThemeBorderColor, #777); border-radius: .4rem; }
+.ndv-classifier label { margin-bottom: .35rem; }
+.ndv-controls .ndv-check { display: flex; align-items: center; gap: .35rem; }
+.ndv-advanced { margin-bottom: .5rem; }
 .ndv-role-row { grid-template-columns: minmax(5rem, 1fr) minmax(5rem, 1fr); align-items: center; }
 .ndv-role-row input, .ndv-role-row select { min-width: 0; }
 .ndv-actions { display: flex; gap: .3rem; flex-wrap: wrap; }

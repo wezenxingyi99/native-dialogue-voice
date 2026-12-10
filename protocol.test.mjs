@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { buildSpeech, classificationInput, localSpeaker, parseDialogue, parseSpeakers } from './protocol.mjs';
+import { CLASSIFIER_DEFAULTS, classifySpeakers, completionEndpoint } from './classifier.mjs';
 
 const roles = [
     { name: '艾米', aliases: ['Amy'], voice: 'demo.wav' },
@@ -40,4 +41,32 @@ assert.equal(assignments.get(3), null);
 assert(!assignments.has(44));
 assert.deepEqual([buildSpeech(lines[1], roles[1]).input, buildSpeech(lines[1], roles[1]).voice], ['了解。', 'demo-cn.wav']);
 assert.equal(buildSpeech(lines[2], roles[0]).lang, 'ZH');
-console.log('Bilingual, Chinese-only, local attribution, unknown speaker, and TTS routing passed.');
+
+const apiUrl = completionEndpoint('https://provider.example/v1/');
+assert.equal(apiUrl, 'https://provider.example/v1/chat/completions');
+assert.equal(completionEndpoint(apiUrl), apiUrl);
+assert.throws(() => completionEndpoint('https://provider.example/v1?key=example'));
+assert.throws(() => completionEndpoint('http://provider.example/v1', true));
+
+const originalFetch = globalThis.fetch;
+try {
+    globalThis.fetch = async (url, options) => {
+        assert.equal(url.href, apiUrl);
+        assert.equal(options.headers.Authorization, 'Bearer unit-test');
+        assert.equal(options.credentials, 'omit');
+        assert.equal(options.redirect, 'error');
+        const body = JSON.parse(options.body);
+        assert.equal(body.model, 'test/model');
+        assert.equal(body.max_completion_tokens, 180);
+        assert(!Object.hasOwn(body, 'temperature'));
+        return Response.json({ choices: [{ message: { content: '{"speakers":{"2":"r1"}}' } }] });
+    };
+    const config = { ...CLASSIFIER_DEFAULTS, apiUrl, model: 'test/model', temperature: null,
+        tokenField: 'max_completion_tokens', maxTokens: 180 };
+    assert.equal((await classifySpeakers(config, 'unit-test', [lines[1]], roles)).get(2), '良子');
+    await assert.rejects(() => classifySpeakers({ ...config, apiUrl: 'http://provider.example/chat/completions' },
+        'unit-test', [lines[1]], roles), /HTTPS/);
+} finally {
+    globalThis.fetch = originalFetch;
+}
+console.log('Dialogue parsing, TTS routing, and direct classifier API tests passed.');
